@@ -60,7 +60,7 @@ data class DeviceSnapshot(
                 if (current >= 0 && scale > 0) ((current * 100f) / scale).toInt() else null
             }
             val status = batteryIntent?.getIntExtra("status", -1) ?: -1
-            val rawTemperatures = readThermalZones()
+            val rawTemperatures = readThermalSensors()
             val cpu = rawTemperatures.firstOrNull { it.label == "CPU" }?.celsius
             val gpu = rawTemperatures.firstOrNull { it.label == "GPU" }?.celsius
             val extras = rawTemperatures.filterNot { it.label == "CPU" || it.label == "GPU" }
@@ -115,37 +115,71 @@ data class DeviceSnapshot(
         }
 
         /**
-         * Best-effort only: vendor thermal-zone paths are not a public Android API and
-         * are commonly hidden from ordinary apps. No root or privileged permissions used.
+         * Best-effort only: thermal-zone and hwmon files are vendor interfaces, not a
+         * public Android API. Read several common Linux/Android locations and naming
+         * schemes; never invent a CPU/GPU value if the OS denies access to the sensor.
          */
-        private fun readThermalZones(): List<TemperatureReading> {
-            val root = File("/sys/class/thermal")
-            val zones = runCatching { root.listFiles().orEmpty() }
-                .getOrDefault(emptyArray())
-                .filter { it.name.startsWith("thermal_zone") }
+        private fun readThermalSensors(): List<TemperatureReading> {
+            val readings = mutableListOf<TemperatureReading>()
+            listOf("/sys/class/thermal", "/sys/devices/virtual/thermal").forEach { path ->
+                val root = File(path)
+                runCatching { root.listFiles().orEmpty() }
+                    .getOrDefault(emptyArray())
+                    .filter { it.name.startsWith("thermal_zone") }
+                    .forEach { zone ->
+                        runCatching {
+                            val type = File(zone, "type").readText().trim().ifBlank { zone.name }
+                            File(zone, "temp").readText().trim().toFloatOrNull()?.let { raw ->
+                                toReading(type, raw)?.let(readings::add)
+                            }
+                        }
+                    }
+            }
 
-            return zones.mapNotNull { zone ->
-                runCatching {
-                    val type = File(zone, "type").readText().trim()
-                    val raw = File(zone, "temp").readText().trim().toFloatOrNull()
-                        ?: return@runCatching null
-                    val celsius = when {
-                        raw >= 10_000f -> raw / 1_000f
-                        raw >= 200f -> raw / 10f
-                        else -> raw
-                    }
-                    if (celsius !in -30f..150f) return@runCatching null
-                    val lower = type.lowercase(Locale.ROOT)
-                    val label = when {
-                        "gpu" in lower || "mali" in lower || "power_vr" in lower -> "GPU"
-                        "cpu" in lower || "soc" in lower || "ap_ntc" in lower -> "CPU"
-                        "battery" in lower || "batt" in lower -> "Baterai"
-                        "skin" in lower || "shell" in lower -> "Permukaan"
-                        else -> type.ifBlank { zone.name }
-                    }
-                    TemperatureReading(label, celsius, type.ifBlank { zone.name })
-                }.getOrNull()
-            }.distinctBy { it.label }
+            val hwmonRoot = File("/sys/class/hwmon")
+            runCatching { hwmonRoot.listFiles().orEmpty() }
+                .getOrDefault(emptyArray())
+                .forEach { hwmon ->
+                    val hwmonName = runCatching { File(hwmon, "name").readText().trim() }
+                        .getOrNull().orEmpty()
+                    runCatching { hwmon.listFiles().orEmpty() }
+                        .getOrDefault(emptyArray())
+                        .filter { it.name.matches(Regex("temp\\d+_input")) }
+                        .forEach { input ->
+                            runCatching {
+                                val index = input.name.removePrefix("temp").removeSuffix("_input")
+                                val label = runCatching {
+                                    File(hwmon, "temp${index}_label").readText().trim()
+                                }.getOrNull().orEmpty()
+                                val sensorName = listOf(hwmonName, label).filter(String::isNotBlank)
+                                    .joinToString(" ").ifBlank { input.name }
+                                input.readText().trim().toFloatOrNull()?.let { raw ->
+                                    toReading(sensorName, raw)?.let(readings::add)
+                                }
+                            }
+                        }
+                }
+
+            return readings.distinctBy { "${it.label}:${it.sensorName}:${it.celsius}" }
+        }
+
+        private fun toReading(sensorName: String, raw: Float): TemperatureReading? {
+            val celsius = when {
+                raw >= 10_000f || raw <= -10_000f -> raw / 1_000f
+                raw >= 200f || raw <= -200f -> raw / 10f
+                else -> raw
+            }
+            if (!celsius.isFinite() || celsius !in -30f..150f) return null
+
+            val lower = sensorName.lowercase(Locale.ROOT)
+            val label = when {
+                listOf("gpu", "mali", "adreno", "gpuss", "g3d", "graphics").any { lower.contains(it) } -> "GPU"
+                listOf("cpu", "soc", "ap_ntc", "ap-ntc", "ap_therm", "ap-therm", "mtktsap", "cluster").any { lower.contains(it) } -> "CPU"
+                listOf("battery", "batt", "mtktsbts").any { lower.contains(it) } -> "Baterai"
+                listOf("skin", "shell", "case").any { lower.contains(it) } -> "Permukaan"
+                else -> sensorName
+            }
+            return TemperatureReading(label, celsius, sensorName)
         }
     }
 }

@@ -249,13 +249,16 @@ private fun TempTile(label: String, value: Float?, tint: Color, modifier: Modifi
         Box(Modifier.size(8.dp).background(tint, CircleShape).border(1.dp, Ink.copy(alpha = 0.3f), CircleShape))
         Spacer(Modifier.height(9.dp))
         Text(
-            text = value?.let { String.format(Locale.US, "%.1f°", it) } ?: "--°",
+            text = value?.let { String.format(Locale.US, "%.1f°", it) } ?: "N/A",
             color = Ink,
             fontSize = 21.sp,
             fontWeight = FontWeight.Black,
             maxLines = 1,
         )
         Text(label, color = Ink.copy(alpha = 0.67f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        if (value == null) {
+            Text("sensor dibatasi", color = Ink.copy(alpha = 0.55f), fontSize = 8.sp, maxLines = 1)
+        }
     }
 }
 
