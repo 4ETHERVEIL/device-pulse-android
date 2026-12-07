@@ -16,7 +16,10 @@ class ShizukuThermalBridge(
     private val requestCode = 4517
     private val args = Shizuku.UserServiceArgs(
         ComponentName(activity, ThermalUserService::class.java),
-    ).tag("device-pulse-thermal-reader").version(1).daemon(false)
+    ).processNameSuffix("thermal_reader")
+        .tag("device-pulse-thermal-reader")
+        .version(1)
+        .daemon(false)
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
