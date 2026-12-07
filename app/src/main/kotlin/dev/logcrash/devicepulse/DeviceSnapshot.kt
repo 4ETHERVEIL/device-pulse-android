@@ -37,7 +37,7 @@ data class DeviceSnapshot(
     val sampledAtMillis: Long,
 ) {
     companion object {
-        fun read(context: Context): DeviceSnapshot {
+        fun read(context: Context, privilegedThermalInfo: String? = null): DeviceSnapshot {
             val appContext = context.applicationContext
             val memory = ActivityManager.MemoryInfo().also { info ->
                 (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
@@ -60,9 +60,11 @@ data class DeviceSnapshot(
                 if (current >= 0 && scale > 0) ((current * 100f) / scale).toInt() else null
             }
             val status = batteryIntent?.getIntExtra("status", -1) ?: -1
-            val rawTemperatures = readThermalSensors()
-            val cpu = rawTemperatures.firstOrNull { it.label == "CPU" }?.celsius
-            val gpu = rawTemperatures.firstOrNull { it.label == "GPU" }?.celsius
+            val rawTemperatures = readThermalSensors() + parsePrivilegedSensors(privilegedThermalInfo)
+            val cpu = parsePrivilegedTemperature(privilegedThermalInfo, "CPU")
+                ?: rawTemperatures.firstOrNull { it.label == "CPU" }?.celsius
+            val gpu = parsePrivilegedTemperature(privilegedThermalInfo, "GPU")
+                ?: rawTemperatures.firstOrNull { it.label == "GPU" }?.celsius
             val extras = rawTemperatures.filterNot { it.label == "CPU" || it.label == "GPU" }
 
             val thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -102,6 +104,25 @@ data class DeviceSnapshot(
 
         fun formatBytes(context: Context, bytes: Long): String =
             Formatter.formatFileSize(context, bytes.coerceAtLeast(0))
+
+        private fun parsePrivilegedTemperature(output: String?, key: String): Float? =
+            output?.lineSequence()
+                ?.firstOrNull { it.startsWith("$key=") }
+                ?.substringAfter('=')
+                ?.toFloatOrNull()
+                ?.takeIf { it.isFinite() && it in 1f..150f }
+
+        private fun parsePrivilegedSensors(output: String?): List<TemperatureReading> =
+            output?.lineSequence()
+                ?.filter { it.startsWith("SENSOR=") }
+                ?.mapNotNull { line ->
+                    val fields = line.removePrefix("SENSOR=").split('|', limit = 2)
+                    val name = fields.getOrNull(0)?.trim().orEmpty()
+                    val value = fields.getOrNull(1)?.trim()?.toFloatOrNull() ?: return@mapNotNull null
+                    if (name.isBlank()) null else toReading(name, value)
+                }
+                ?.toList()
+                .orEmpty()
 
         private fun thermalStatusName(value: Int): String = when (value) {
             PowerManager.THERMAL_STATUS_NONE -> "Normal"

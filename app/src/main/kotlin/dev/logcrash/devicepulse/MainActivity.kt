@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,26 +60,48 @@ private val Mint = Color(0xFF9FE4CF)
 private val Coral = Color(0xFFFF8D78)
 
 class MainActivity : ComponentActivity() {
+    private val shizukuStatus = mutableStateOf("Memeriksa Shizuku…")
+    private lateinit var thermalBridge: ShizukuThermalBridge
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        thermalBridge = ShizukuThermalBridge(this) { message ->
+            runOnUiThread { shizukuStatus.value = message }
+        }
+        thermalBridge.start()
         setContent {
             MaterialTheme {
                 Surface(color = Paper) {
-                    Dashboard()
+                    Dashboard(
+                        shizukuStatus = shizukuStatus.value,
+                        connectShizuku = thermalBridge::connect,
+                        readPrivilegedThermalInfo = thermalBridge::readTemperatures,
+                    )
                 }
             }
         }
     }
+
+    override fun onDestroy() {
+        if (::thermalBridge.isInitialized) thermalBridge.close()
+        super.onDestroy()
+    }
 }
 
 @Composable
-private fun Dashboard() {
+private fun Dashboard(
+    shizukuStatus: String,
+    connectShizuku: () -> Unit,
+    readPrivilegedThermalInfo: () -> String?,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = withContext(Dispatchers.IO) { DeviceSnapshot.read(context) }
+            snapshot = withContext(Dispatchers.IO) {
+                DeviceSnapshot.read(context, readPrivilegedThermalInfo())
+            }
             delay(2_000)
         }
     }
@@ -95,6 +118,7 @@ private fun Dashboard() {
     ) {
         Header(snapshot)
         TemperatureCard(snapshot)
+        ShizukuAccessCard(shizukuStatus, connectShizuku)
         MemoryCard(
             title = "RAM",
             usedBytes = snapshot?.let { (it.totalRamBytes - it.availableRamBytes).coerceAtLeast(0) } ?: 0,
@@ -112,12 +136,36 @@ private fun Dashboard() {
         DeviceCard(snapshot)
         CrashLogsCard()
         Text(
-            text = "Suhu CPU/GPU ditampilkan jika sensor perangkat bisa dibaca aplikasi biasa. " +
-                "Jika disembunyikan vendor, status termal Android tetap ditampilkan.",
+            text = "Shizuku mencoba membaca sensor lewat akses ADB/root. Tetap tergantung pada sensor dan dukungan firmware perangkat.",
             color = Ink.copy(alpha = 0.65f),
             fontSize = 12.sp,
             lineHeight = 17.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun ShizukuAccessCard(status: String, connect: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .border(2.dp, Ink, RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("AKSES SENSOR LANJUTAN", color = Ink, fontWeight = FontWeight.Black, fontSize = 12.sp)
+        Text(status, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
+        Button(onClick = connect, modifier = Modifier.fillMaxWidth()) {
+            Text("Sambungkan Shizuku")
+        }
+        Text(
+            "Install dan jalankan Shizuku lewat Wireless debugging, lalu beri izin di sini. Mode root/Sui bisa membuka sensor tambahan.",
+            color = Ink.copy(alpha = 0.58f),
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
         )
     }
 }
