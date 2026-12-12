@@ -33,7 +33,7 @@ class ShizukuThermalBridge(
      * Kalau bindUserService tidak menghasilkan onServiceConnected (misalnya
      * Shizuku baru restart atau koneksi lama menggantung), lepas dan coba lagi.
      */
-    private val retryRunnable = object : Runnable {
+    private val retryRunnable: Runnable = object : Runnable {
         override fun run() {
             if (reader != null || !isBound || !Shizuku.pingBinder()) return
             if (retryCount >= 3) {
@@ -48,7 +48,7 @@ class ShizukuThermalBridge(
         }
     }
 
-    private val serviceConnection = object : ServiceConnection {
+    private val serviceConnection: ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             mainHandler.removeCallbacks(retryRunnable)
             retryCount = 0
@@ -65,13 +65,14 @@ class ShizukuThermalBridge(
         }
     }
 
-    private val permissionListener = object : Shizuku.OnRequestPermissionResultListener {
-        override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
-            if (requestCode != this@ShizukuThermalBridge.requestCode) return
-            if (grantResult == PackageManager.PERMISSION_GRANTED) bindReader()
-            else setState("Izin Shizuku ditolak")
+    private val permissionListener: Shizuku.OnRequestPermissionResultListener =
+        object : Shizuku.OnRequestPermissionResultListener {
+            override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
+                if (requestCode != this@ShizukuThermalBridge.requestCode) return
+                if (grantResult == PackageManager.PERMISSION_GRANTED) bindReader()
+                else setState("Izin Shizuku ditolak")
+            }
         }
-    }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
         // Sambung otomatis begitu Shizuku tersedia (termasuk saat aplikasi dibuka),
