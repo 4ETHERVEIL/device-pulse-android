@@ -56,13 +56,18 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -91,6 +96,13 @@ private data class TempSample(
 )
 
 private const val MAX_TEMP_SAMPLES = 90 // 90 sampel x 2 detik = 3 menit
+
+// Rata-rata bergerak supaya grafik tidak meloncat tiap bacaan sensor berubah.
+private fun ema(next: Float?, previous: Float?): Float? = when {
+    next == null -> null
+    previous == null -> next
+    else -> previous + 0.35f * (next - previous)
+}
 
 class MainActivity : ComponentActivity() {
     private val shizukuStatus = mutableStateOf("Memeriksa Shizuku…")
@@ -144,12 +156,13 @@ private fun DevicePulseApp(
                 DeviceSnapshot.read(context, readPrivilegedThermalInfo())
             }
             snapshot = value
+            val previous = history.lastOrNull()
             history.add(
                 TempSample(
                     timeMillis = System.currentTimeMillis(),
-                    cpu = value.cpuCelsius,
-                    gpu = value.gpuCelsius,
-                    battery = value.batteryCelsius,
+                    cpu = ema(value.cpuCelsius, previous?.cpu),
+                    gpu = ema(value.gpuCelsius, previous?.gpu),
+                    battery = ema(value.batteryCelsius, previous?.battery),
                 ),
             )
             while (history.size > MAX_TEMP_SAMPLES) history.removeAt(0)
@@ -302,17 +315,19 @@ private fun TrafficCard(history: List<TempSample>) {
                 } else {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val values = history.flatMap { listOfNotNull(it.cpu, it.gpu, it.battery) }
-                        val minTemp = (values.minOrNull() ?: 0f) - 2f
-                        val maxTemp = (values.maxOrNull() ?: 40f) + 2f
-                        val range = (maxTemp - minTemp).coerceAtLeast(1f)
+                        val low = (values.minOrNull() ?: 30f) - 4f
+                        val high = (values.maxOrNull() ?: 60f) + 4f
+                        // Sumbu Y dikuantisasi kelipatan 10 derajat supaya tidak bergeser tiap sampel.
+                        val minTemp = floor(low / 10f) * 10f
+                        val maxTemp = ceil(high / 10f) * 10f
                         val gridColor = Ink.copy(alpha = 0.12f)
                         for (i in 1..3) {
                             val y = size.height * i / 4f
                             drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
                         }
-                        drawTemperatureSeries(history, { it.cpu }, Blue, minTemp, range)
-                        drawTemperatureSeries(history, { it.gpu }, Mint, minTemp, range)
-                        drawTemperatureSeries(history, { it.battery }, Yellow, minTemp, range)
+                        drawTemperatureSeries(history, { it.cpu }, Blue, minTemp, maxTemp)
+                        drawTemperatureSeries(history, { it.gpu }, Mint, minTemp, maxTemp)
+                        drawTemperatureSeries(history, { it.battery }, Yellow, minTemp, maxTemp)
                     }
                 }
             }
@@ -326,22 +341,45 @@ private fun DrawScope.drawTemperatureSeries(
     valueOf: (TempSample) -> Float?,
     color: Color,
     minTemp: Float,
-    range: Float,
+    maxTemp: Float,
 ) {
-    var previous: Offset? = null
-    val stepX = if (history.size > 1) size.width / (history.size - 1) else 0f
+    val span = (maxTemp - minTemp).coerceAtLeast(1f)
+    // Posisi tetap per sampel: data baru masuk di kanan, lama bergeser ke kiri.
+    val stepX = size.width / (MAX_TEMP_SAMPLES - 1)
+    val lastIndex = history.size - 1
+    val segments = mutableListOf<List<Offset>>()
+    var current = mutableListOf<Offset>()
+
     history.forEachIndexed { index, sample ->
         val value = valueOf(sample)
         if (value == null) {
-            previous = null
+            if (current.isNotEmpty()) {
+                segments.add(current)
+                current = mutableListOf()
+            }
             return@forEachIndexed
         }
-        val point = Offset(
-            x = stepX * index,
-            y = size.height - ((value - minTemp) / range) * size.height,
-        )
-        previous?.let { drawLine(color, it, point, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round) }
-        previous = point
+        val y = (size.height - ((value - minTemp) / span) * size.height).coerceIn(0f, size.height)
+        current.add(Offset(size.width - (lastIndex - index) * stepX, y))
+    }
+    if (current.isNotEmpty()) segments.add(current)
+
+    val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    segments.forEach { points ->
+        if (points.size == 1) {
+            drawCircle(color, radius = 2.dp.toPx(), center = points[0])
+            return@forEach
+        }
+        val path = Path()
+        path.moveTo(points[0].x, points[0].y)
+        for (i in 1 until points.size) {
+            val previous = points[i - 1]
+            val point = points[i]
+            val mid = Offset((previous.x + point.x) / 2f, (previous.y + point.y) / 2f)
+            path.quadraticBezierTo(previous.x, previous.y, mid.x, mid.y)
+        }
+        path.lineTo(points.last().x, points.last().y)
+        drawPath(path, color, style = stroke)
     }
 }
 
