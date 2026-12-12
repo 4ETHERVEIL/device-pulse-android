@@ -3,8 +3,21 @@ package dev.logcrash.devicepulse
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +28,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,8 +55,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +79,21 @@ private val Yellow = Color(0xFFFFD84D)
 private val Mint = Color(0xFF9FE4CF)
 private val Coral = Color(0xFFFF8D78)
 
+private enum class Tab(val label: String) {
+    LIVE("LIVE"),
+    SUHU("SUHU"),
+    PERANGKAT("PERANGKAT"),
+}
+
+private data class TempSample(
+    val timeMillis: Long,
+    val cpu: Float?,
+    val gpu: Float?,
+    val battery: Float?,
+)
+
+private const val MAX_TEMP_SAMPLES = 90 // 90 sampel x 2 detik = 3 menit
+
 class MainActivity : ComponentActivity() {
     private val shizukuStatus = mutableStateOf("Memeriksa Shizuku…")
     private val shizukuConnected = mutableStateOf(false)
@@ -76,7 +111,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(color = Paper) {
-                    Dashboard(
+                    DevicePulseApp(
                         shizukuStatus = shizukuStatus.value,
                         shizukuConnected = shizukuConnected.value,
                         connectShizuku = thermalBridge::connect,
@@ -94,7 +129,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Dashboard(
+private fun DevicePulseApp(
     shizukuStatus: String,
     shizukuConnected: Boolean,
     connectShizuku: () -> Unit,
@@ -102,26 +137,76 @@ private fun Dashboard(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
+    var selectedTab by remember { mutableStateOf(Tab.LIVE) }
+    val history = remember { mutableStateListOf<TempSample>() }
 
     LaunchedEffect(Unit) {
         while (true) {
-            snapshot = withContext(Dispatchers.IO) {
+            val value = withContext(Dispatchers.IO) {
                 DeviceSnapshot.read(context, readPrivilegedThermalInfo())
             }
+            snapshot = value
+            history.add(
+                TempSample(
+                    timeMillis = System.currentTimeMillis(),
+                    cpu = value.cpuCelsius,
+                    gpu = value.gpuCelsius,
+                    battery = value.batteryCelsius,
+                ),
+            )
+            while (history.size > MAX_TEMP_SAMPLES) history.removeAt(0)
             delay(2_000)
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize().background(Paper).statusBarsPadding()) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                (fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
+                    slideInHorizontally(initialOffsetX = { it / 10 })) togetherWith
+                    (fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
+                        slideOutHorizontally(targetOffsetX = { -it / 10 }))
+            },
+            label = "tabContent",
+        ) { tab ->
+            when (tab) {
+                Tab.LIVE -> LiveScreen(snapshot, shizukuStatus, shizukuConnected, connectShizuku)
+                Tab.SUHU -> SuhuScreen(snapshot, history)
+                Tab.PERANGKAT -> PerangkatScreen(snapshot)
+            }
+        }
+        FloatingBottomNav(
+            current = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding(),
+        )
+    }
+}
+
+@Composable
+private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Paper)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, top = 14.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+        content = content,
+    )
+}
+
+@Composable
+private fun LiveScreen(
+    snapshot: DeviceSnapshot?,
+    shizukuStatus: String,
+    shizukuConnected: Boolean,
+    connectShizuku: () -> Unit,
+) {
+    ScreenColumn {
         Header(snapshot)
         TemperatureCard(snapshot)
         ShizukuAccessCard(shizukuStatus, shizukuConnected, connectShizuku)
@@ -139,8 +224,6 @@ private fun Dashboard(
             availableBytes = snapshot?.availableStorageBytes ?: 0,
             color = Mint,
         )
-        DeviceCard(snapshot)
-        CrashLogsCard()
         Text(
             text = "Shizuku mencoba membaca sensor lewat akses ADB/root. Tetap tergantung pada sensor dan dukungan firmware perangkat.",
             color = Ink.copy(alpha = 0.65f),
@@ -148,6 +231,298 @@ private fun Dashboard(
             lineHeight = 17.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
+    }
+}
+
+@Composable
+private fun SuhuScreen(snapshot: DeviceSnapshot?, history: List<TempSample>) {
+    ScreenColumn {
+        TrafficCard(history)
+        SensorListCard(snapshot)
+        Text(
+            text = "Grafik dibuat dari pembacaan tiap 2 detik dan menyimpan maksimal 3 menit di memori. Garis berhenti saat sensor tidak terbaca.",
+            color = Ink.copy(alpha = 0.65f),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun PerangkatScreen(snapshot: DeviceSnapshot?) {
+    ScreenColumn {
+        Header(snapshot)
+        DeviceCard(snapshot)
+        MemoryCard(
+            title = "RAM",
+            usedBytes = snapshot?.let { (it.totalRamBytes - it.availableRamBytes).coerceAtLeast(0) } ?: 0,
+            totalBytes = snapshot?.totalRamBytes ?: 0,
+            availableBytes = snapshot?.availableRamBytes ?: 0,
+            color = Blue,
+        )
+        MemoryCard(
+            title = "PENYIMPANAN INTERNAL",
+            usedBytes = snapshot?.let { (it.totalStorageBytes - it.availableStorageBytes).coerceAtLeast(0) } ?: 0,
+            totalBytes = snapshot?.totalStorageBytes ?: 0,
+            availableBytes = snapshot?.availableStorageBytes ?: 0,
+            color = Mint,
+        )
+        CrashLogsCard()
+    }
+}
+
+@Composable
+private fun TrafficCard(history: List<TempSample>) {
+    BrutalCard(color = Color.White, contentPadding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "TRAFIK SUHU / LIVE",
+                color = Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.3.sp,
+            )
+            Text(
+                text = if (history.size >= 2) "${history.size} sampel · update tiap 2 detik" else "Mengumpulkan sampel…",
+                color = Ink.copy(alpha = 0.6f),
+                fontSize = 10.sp,
+            )
+            val chartShape = RoundedCornerShape(14.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+                    .clip(chartShape)
+                    .background(Paper)
+                    .border(1.dp, Ink.copy(alpha = 0.3f), chartShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (history.size < 2) {
+                    Text("Menunggu data…", color = Ink.copy(alpha = 0.55f), fontSize = 11.sp)
+                } else {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val values = history.flatMap { listOfNotNull(it.cpu, it.gpu, it.battery) }
+                        val minTemp = (values.minOrNull() ?: 0f) - 2f
+                        val maxTemp = (values.maxOrNull() ?: 40f) + 2f
+                        val range = (maxTemp - minTemp).coerceAtLeast(1f)
+                        val gridColor = Ink.copy(alpha = 0.12f)
+                        for (i in 1..3) {
+                            val y = size.height * i / 4f
+                            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                        }
+                        drawTemperatureSeries(history, { it.cpu }, Blue, minTemp, range)
+                        drawTemperatureSeries(history, { it.gpu }, Mint, minTemp, range)
+                        drawTemperatureSeries(history, { it.battery }, Yellow, minTemp, range)
+                    }
+                }
+            }
+            TrafficLegend(history.lastOrNull())
+        }
+    }
+}
+
+private fun DrawScope.drawTemperatureSeries(
+    history: List<TempSample>,
+    valueOf: (TempSample) -> Float?,
+    color: Color,
+    minTemp: Float,
+    range: Float,
+) {
+    var previous: Offset? = null
+    val stepX = if (history.size > 1) size.width / (history.size - 1) else 0f
+    history.forEachIndexed { index, sample ->
+        val value = valueOf(sample)
+        if (value == null) {
+            previous = null
+            return@forEachIndexed
+        }
+        val point = Offset(
+            x = stepX * index,
+            y = size.height - ((value - minTemp) / range) * size.height,
+        )
+        previous?.let { drawLine(color, it, point, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round) }
+        previous = point
+    }
+}
+
+@Composable
+private fun TrafficLegend(latest: TempSample?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        LegendItem("CPU", latest?.cpu, Blue, Modifier.weight(1f))
+        LegendItem("GPU", latest?.gpu, Mint, Modifier.weight(1f))
+        LegendItem("BATERAI", latest?.battery, Yellow, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun LegendItem(label: String, value: Float?, color: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Paper)
+            .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(color, CircleShape))
+        Spacer(Modifier.width(5.dp))
+        Column {
+            Text(label, color = Ink.copy(alpha = 0.65f), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = value?.let { String.format(Locale.US, "%.1f°", it) } ?: "N/A",
+                color = Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SensorListCard(snapshot: DeviceSnapshot?) {
+    BrutalCard(color = Color(0xFFE5F0FF), contentPadding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("SENSOR LAINNYA", color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.3.sp)
+            val sensors = snapshot?.otherTemperatures.orEmpty().take(6)
+            if (sensors.isEmpty()) {
+                Text(
+                    "Belum ada sensor tambahan yang terbaca. Aktifkan Shizuku/root untuk membuka sensor vendor.",
+                    color = Ink.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            } else {
+                sensors.forEach { sensor ->
+                    InfoLine(sensor.label, String.format(Locale.US, "%.1f°C", sensor.celsius))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBottomNav(
+    current: Tab,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enter.animateTo(
+            1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessLow,
+            ),
+        )
+    }
+    val shell = RoundedCornerShape(20.dp)
+    Box(
+        modifier = modifier
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clip(shell)
+            .shadow(8.dp, shell)
+            .background(Color.White.copy(alpha = 0.62f))
+            .border(1.5.dp, Ink.copy(alpha = 0.7f), shell)
+            .graphicsLayer {
+                scaleX = enter.value
+                scaleY = enter.value
+                alpha = enter.value
+            },
+    ) {
+        // Lapisan burem di dalam navbar supaya kesan frosted glass terlihat.
+        Box(modifier = Modifier.matchParentSize().blur(14.dp)) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .size(80.dp)
+                    .clip(CircleShape)
+                    .background(Blue.copy(alpha = 0.35f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(70.dp)
+                    .clip(CircleShape)
+                    .background(Yellow.copy(alpha = 0.35f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(80.dp)
+                    .clip(CircleShape)
+                    .background(Mint.copy(alpha = 0.45f)),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Tab.values().forEach { tab ->
+                val active = tab == current
+                val tabColor by animateColorAsState(
+                    targetValue = if (active) Mint.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.42f),
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                    label = "tabColor",
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (active) 1.1f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "iconScale",
+                )
+                val tabShape = RoundedCornerShape(16.dp)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(tabShape)
+                        .clickable { onSelect(tab) }
+                        .background(tabColor)
+                        .border(1.5.dp, Ink.copy(alpha = 0.7f), tabShape)
+                        .padding(vertical = 6.dp, horizontal = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(if (active) Color.White else Paper.copy(alpha = 0.85f))
+                            .border(1.5.dp, Ink.copy(alpha = 0.7f), CircleShape)
+                            .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TabIcon(tab)
+                    }
+                    Text(tab.label, color = Ink, fontSize = 8.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabIcon(tab: Tab) {
+    when (tab) {
+        Tab.LIVE -> Box(Modifier.size(12.dp).clip(CircleShape).background(Ink))
+        Tab.SUHU -> Row(
+            modifier = Modifier.height(12.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(Modifier.size(width = 3.dp, height = 6.dp).background(Ink))
+            Box(Modifier.size(width = 3.dp, height = 9.dp).background(Ink))
+            Box(Modifier.size(width = 3.dp, height = 12.dp).background(Ink))
+        }
+        Tab.PERANGKAT -> Column(
+            modifier = Modifier
+                .size(width = 12.dp, height = 10.dp)
+                .border(1.5.dp, Ink, RoundedCornerShape(2.dp)),
+            verticalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink))
+        }
     }
 }
 
