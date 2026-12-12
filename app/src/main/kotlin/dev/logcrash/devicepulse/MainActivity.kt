@@ -171,11 +171,17 @@ private fun ShizukuAccessCard(status: String, connected: Boolean, connect: () ->
             ShizukuConnectionBadge(connected)
         }
         Text(status, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
-        Button(onClick = connect, modifier = Modifier.fillMaxWidth()) {
-            Text("Sambungkan ulang Shizuku")
+        if (!connected) {
+            Button(onClick = connect, modifier = Modifier.fillMaxWidth()) {
+                Text("Sambungkan Shizuku")
+            }
         }
         Text(
-            "Shizuku tersambung otomatis saat aplikasi dibuka. Izin hanya perlu disetujui sekali saat pertama kali. Tombol di atas dipakai untuk menyambung ulang jika Shizuku baru dijalankan. Mode root/Sui bisa membuka sensor tambahan.",
+            text = if (connected) {
+                "Shizuku aktif. Pembacaan sensor lanjutan berjalan otomatis. Mode root/Sui bisa membuka sensor tambahan."
+            } else {
+                "Shizuku tersambung otomatis saat aplikasi dibuka. Izin hanya perlu disetujui sekali saat pertama kali. Tombol di atas dipakai untuk menyambung ulang jika Shizuku baru dijalankan. Mode root/Sui bisa membuka sensor tambahan."
+            },
             color = Ink.copy(alpha = 0.58f),
             fontSize = 10.sp,
             lineHeight = 14.sp,
