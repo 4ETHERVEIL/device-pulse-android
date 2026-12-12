@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.matchParentSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -430,9 +431,10 @@ private fun FloatingBottomNav(
                 scaleY = enter.value
                 alpha = enter.value
             },
+        contentAlignment = Alignment.Center,
     ) {
         // Lapisan burem di dalam navbar supaya kesan frosted glass terlihat.
-        Box(modifier = Modifier.fillMaxSize().blur(14.dp)) {
+        Box(modifier = Modifier.matchParentSize().blur(14.dp)) {
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
