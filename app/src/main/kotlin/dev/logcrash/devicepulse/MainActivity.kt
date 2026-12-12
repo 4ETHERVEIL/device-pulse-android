@@ -5,8 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateFloatAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -28,13 +28,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -193,7 +191,8 @@ private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
             .fillMaxSize()
             .background(Paper)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, top = 14.dp, bottom = 96.dp),
+            .padding(horizontal = 18.dp)
+            .padding(top = 14.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         content = content,
     )
@@ -433,7 +432,7 @@ private fun FloatingBottomNav(
             },
     ) {
         // Lapisan burem di dalam navbar supaya kesan frosted glass terlihat.
-        Box(modifier = Modifier.matchParentSize().blur(14.dp)) {
+        Box(modifier = Modifier.fillMaxSize().blur(14.dp)) {
             Box(
                 Modifier
                     .align(Alignment.CenterStart)
