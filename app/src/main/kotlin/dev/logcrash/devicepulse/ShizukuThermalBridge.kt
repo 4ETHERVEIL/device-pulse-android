@@ -76,11 +76,19 @@ class ShizukuThermalBridge(
         if (!Shizuku.pingBinder()) return null
         return runCatching {
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return null
-            val process = Shizuku.newProcess(
+            // newProcess disembunyikan oleh API Shizuku, dipanggil lewat reflection.
+            val method = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java,
+            ).apply { isAccessible = true }
+            val process = method.invoke(
+                null,
                 arrayOf("/system/bin/sh", "-c", "/system/bin/dumpsys hardware_properties"),
                 null,
                 null,
-            )
+            ) as Process
             val dump = process.inputStream.bufferedReader().use { it.readText() }
             ThermalUserService().readFromDump(dump)
         }.getOrNull()
