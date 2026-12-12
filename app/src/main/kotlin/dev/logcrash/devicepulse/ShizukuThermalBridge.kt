@@ -9,7 +9,7 @@ import rikka.shizuku.Shizuku
 
 class ShizukuThermalBridge(
     private val activity: ComponentActivity,
-    private val onStatus: (String) -> Unit,
+    private val onState: (status: String, connected: Boolean) -> Unit,
 ) {
     @Volatile private var reader: IPrivilegedThermalReader? = null
     private var isBound = false
@@ -21,16 +21,21 @@ class ShizukuThermalBridge(
         .version(1)
         .daemon(false)
 
+    private fun setState(status: String, connected: Boolean = false) {
+        onState(status, connected)
+    }
+
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             reader = IPrivilegedThermalReader.Stub.asInterface(service)
             val identity = runCatching { Shizuku.getUid() }.getOrNull()
-            onStatus("Shizuku aktif${identity?.let { " (UID $it)" } ?: ""}")
+            setState("Shizuku aktif${identity?.let { " (UID $it)" } ?: ""}", true)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             reader = null
-            onStatus("Koneksi Shizuku terputus")
+            isBound = false
+            setState("Koneksi Shizuku terputus")
         }
     }
 
@@ -38,40 +43,53 @@ class ShizukuThermalBridge(
         override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
             if (requestCode != this@ShizukuThermalBridge.requestCode) return
             if (grantResult == PackageManager.PERMISSION_GRANTED) bindReader()
-            else onStatus("Izin Shizuku ditolak")
+            else setState("Izin Shizuku ditolak")
         }
     }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        onStatus("Shizuku terdeteksi; tekan Sambungkan")
+        // Sambung otomatis begitu Shizuku tersedia (termasuk saat aplikasi dibuka),
+        // supaya suhu CPU/GPU muncul tanpa perlu menekan tombol berulang kali.
+        activity.runOnUiThread { connect() }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         reader = null
-        onStatus("Shizuku tidak aktif")
+        isBound = false
+        setState("Shizuku tidak aktif")
     }
 
     fun start() {
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         Shizuku.addRequestPermissionResultListener(permissionListener)
-        if (!Shizuku.pingBinder()) onStatus("Shizuku belum aktif (opsional)")
+        // Listener sticky di atas yang memanggil connect() otomatis saat Shizuku sudah aktif.
+        if (!Shizuku.pingBinder()) setState("Shizuku belum aktif; jalankan Shizuku untuk sensor lanjutan")
     }
 
+    /**
+     * Dipanggil otomatis saat Shizuku terdeteksi. Kalau izin sudah pernah diberikan,
+     * pembacaan sensor langsung berjalan tanpa klik. Izin baru hanya perlu disetujui
+     * sekali lewat dialog Shizuku saat pertama kali aplikasi dipakai.
+     */
     fun connect() {
         if (!Shizuku.pingBinder()) {
-            onStatus("Jalankan Shizuku, lalu tekan Sambungkan")
+            setState("Jalankan Shizuku, lalu buka ulang aplikasi")
             return
         }
         if (Shizuku.isPreV11()) {
-            onStatus("Perbarui Shizuku ke versi 11 atau lebih baru")
+            setState("Perbarui Shizuku ke versi 11 atau lebih baru")
             return
         }
         try {
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) bindReader()
-            else Shizuku.requestPermission(requestCode)
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                bindReader()
+            } else {
+                setState("Meminta izin Shizuku…")
+                Shizuku.requestPermission(requestCode)
+            }
         } catch (error: Throwable) {
-            onStatus("Gagal meminta akses Shizuku: ${error.message ?: "error"}")
+            setState("Gagal menghubungkan Shizuku: ${error.message ?: "error"}")
         }
     }
 
@@ -91,9 +109,9 @@ class ShizukuThermalBridge(
         try {
             Shizuku.bindUserService(args, serviceConnection)
             isBound = true
-            onStatus("Memulai pembaca sensor Shizuku…")
+            setState("Memulai pembaca sensor Shizuku…")
         } catch (error: Throwable) {
-            onStatus("Gagal menyambungkan Shizuku: ${error.message ?: "error"}")
+            setState("Gagal menyambungkan Shizuku: ${error.message ?: "error"}")
         }
     }
 }

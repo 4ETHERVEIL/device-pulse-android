@@ -61,12 +61,16 @@ private val Coral = Color(0xFFFF8D78)
 
 class MainActivity : ComponentActivity() {
     private val shizukuStatus = mutableStateOf("Memeriksa Shizuku…")
+    private val shizukuConnected = mutableStateOf(false)
     private lateinit var thermalBridge: ShizukuThermalBridge
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        thermalBridge = ShizukuThermalBridge(this) { message ->
-            runOnUiThread { shizukuStatus.value = message }
+        thermalBridge = ShizukuThermalBridge(this) { message, connected ->
+            runOnUiThread {
+                shizukuStatus.value = message
+                shizukuConnected.value = connected
+            }
         }
         thermalBridge.start()
         setContent {
@@ -74,6 +78,7 @@ class MainActivity : ComponentActivity() {
                 Surface(color = Paper) {
                     Dashboard(
                         shizukuStatus = shizukuStatus.value,
+                        shizukuConnected = shizukuConnected.value,
                         connectShizuku = thermalBridge::connect,
                         readPrivilegedThermalInfo = thermalBridge::readTemperatures,
                     )
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Dashboard(
     shizukuStatus: String,
+    shizukuConnected: Boolean,
     connectShizuku: () -> Unit,
     readPrivilegedThermalInfo: () -> String?,
 ) {
@@ -118,7 +124,7 @@ private fun Dashboard(
     ) {
         Header(snapshot)
         TemperatureCard(snapshot)
-        ShizukuAccessCard(shizukuStatus, connectShizuku)
+        ShizukuAccessCard(shizukuStatus, shizukuConnected, connectShizuku)
         MemoryCard(
             title = "RAM",
             usedBytes = snapshot?.let { (it.totalRamBytes - it.availableRamBytes).coerceAtLeast(0) } ?: 0,
@@ -146,7 +152,7 @@ private fun Dashboard(
 }
 
 @Composable
-private fun ShizukuAccessCard(status: String, connect: () -> Unit) {
+private fun ShizukuAccessCard(status: String, connected: Boolean, connect: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -156,16 +162,47 @@ private fun ShizukuAccessCard(status: String, connect: () -> Unit) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("AKSES SENSOR LANJUTAN", color = Ink, fontWeight = FontWeight.Black, fontSize = 12.sp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("AKSES SENSOR LANJUTAN", color = Ink, fontWeight = FontWeight.Black, fontSize = 12.sp)
+            Spacer(Modifier.weight(1f))
+            ShizukuConnectionBadge(connected)
+        }
         Text(status, color = Ink.copy(alpha = 0.72f), fontSize = 12.sp)
         Button(onClick = connect, modifier = Modifier.fillMaxWidth()) {
-            Text("Sambungkan Shizuku")
+            Text("Sambungkan ulang Shizuku")
         }
         Text(
-            "Install dan jalankan Shizuku lewat Wireless debugging, lalu beri izin di sini. Mode root/Sui bisa membuka sensor tambahan.",
+            "Shizuku tersambung otomatis saat aplikasi dibuka. Izin hanya perlu disetujui sekali saat pertama kali. Tombol di atas dipakai untuk menyambung ulang jika Shizuku baru dijalankan. Mode root/Sui bisa membuka sensor tambahan.",
             color = Ink.copy(alpha = 0.58f),
             fontSize = 10.sp,
             lineHeight = 14.sp,
+        )
+    }
+}
+
+@Composable
+private fun ShizukuConnectionBadge(connected: Boolean) {
+    val badgeColor = if (connected) Mint else Color(0xFFE8E3DA)
+    val dotColor = if (connected) Color(0xFF2F9E6B) else Ink.copy(alpha = 0.4f)
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(badgeColor)
+            .border(1.dp, Ink, RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(dotColor, CircleShape))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = if (connected) "SHIZUKU ON" else "SHIZUKU OFF",
+            color = Ink,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.5.sp,
         )
     }
 }
