@@ -6,17 +6,10 @@ import java.util.concurrent.TimeUnit
 
 /** Runs inside Shizuku's shell/root user-service process. */
 class ThermalUserService : IPrivilegedThermalReader.Stub() {
-    override fun readTemperatures(): String {
-        val hardwareDump = runCatching {
-            val process = Runtime.getRuntime().exec(arrayOf("/system/bin/dumpsys", "hardware_properties"))
-            if (!process.waitFor(2500, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly()
-                ""
-            } else {
-                process.inputStream.bufferedReader().use { it.readText() }
-            }
-        }.getOrDefault("")
+    override fun readTemperatures(): String = readFromDump(dumpsysHardwareProperties())
 
+    /** Dipakai juga dari proses aplikasi lewat Shizuku.newProcess(). */
+    fun readFromDump(hardwareDump: String): String {
         val zones = readThermalZones()
         val cpu = temperatureFromDump(hardwareDump, "CPU temperatures")
             ?: zones.filter { it.label == "CPU" }.maxOfOrNull { it.celsius }
@@ -31,6 +24,16 @@ class ThermalUserService : IPrivilegedThermalReader.Stub() {
             }
         }
     }
+
+    private fun dumpsysHardwareProperties(): String = runCatching {
+        val process = Runtime.getRuntime().exec(arrayOf("/system/bin/dumpsys", "hardware_properties"))
+        if (!process.waitFor(2500, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            ""
+        } else {
+            process.inputStream.bufferedReader().use { it.readText() }
+        }
+    }.getOrDefault("")
 
     private fun temperatureFromDump(output: String, heading: String): Float? {
         val line = output.lineSequence().firstOrNull { it.contains(heading, ignoreCase = true) } ?: return null
