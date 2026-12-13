@@ -8,15 +8,21 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import android.text.format.Formatter
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import java.io.File
 import java.util.Locale
+import java.util.TimeZone
 
 data class TemperatureReading(
     val label: String,
     val celsius: Float,
     val sensorName: String,
 )
+
+data class PhoneDetail(val label: String, val value: String)
 
 data class DeviceSnapshot(
     val model: String,
@@ -35,6 +41,7 @@ data class DeviceSnapshot(
     val totalStorageBytes: Long,
     val availableStorageBytes: Long,
     val sampledAtMillis: Long,
+    val details: List<PhoneDetail>,
 ) {
     companion object {
         fun read(context: Context, privilegedThermalInfo: String? = null): DeviceSnapshot {
@@ -80,8 +87,67 @@ data class DeviceSnapshot(
                 null
             }
 
+            val displayMetrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            val display = (appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
+            display.getMetrics(displayMetrics)
+            val refreshRate = runCatching {
+                @Suppress("DEPRECATION")
+                display.refreshRate
+            }.getOrDefault(0f)
+
+            val abis = Build.SUPPORTED_ABIS.joinToString(", ").ifBlank { "-" }
+            val architecture = if (abis.contains("64")) "64-bit" else "32-bit"
+            val health = batteryIntent?.getIntExtra("health", -1)?.let(::batteryHealthName) ?: "Unknown"
+            val technology = batteryIntent?.getStringExtra("technology")?.takeIf(String::isNotBlank) ?: "-"
+            val voltage = batteryIntent?.getIntExtra("voltage", -1)
+                ?.takeIf { it > 0 }?.let { "$it mV" } ?: "-"
+            val uptimeSeconds = SystemClock.elapsedRealtime() / 1000
+            val uptimeText = "${uptimeSeconds / 3600}j ${(uptimeSeconds % 3600) / 60}m ${uptimeSeconds % 60}d"
+            val modelName = listOf(Build.MANUFACTURER, Build.MODEL)
+                .filter(String::isNotBlank)
+                .joinToString(" ")
+
+            val details = buildList {
+                add(PhoneDetail("Pabrikan", Build.MANUFACTURER.ifBlank { "-" }))
+                add(PhoneDetail("Brand", Build.BRAND.ifBlank { "-" }))
+                add(PhoneDetail("Model", modelName))
+                add(PhoneDetail("Nama perangkat", Build.DEVICE.ifBlank { "-" }))
+                add(PhoneDetail("Produk", Build.PRODUCT.ifBlank { "-" }))
+                add(PhoneDetail("Board", Build.BOARD.ifBlank { "-" }))
+                add(PhoneDetail("Hardware", Build.HARDWARE.ifBlank { "-" }))
+                add(PhoneDetail("Android", "${Build.VERSION.RELEASE ?: "Unknown"}  ·  API ${Build.VERSION.SDK_INT}"))
+                add(PhoneDetail("Build ID", Build.ID.ifBlank { "-" }))
+                add(PhoneDetail("Build type", Build.TYPE.ifBlank { "-" }))
+                add(PhoneDetail("Build tags", Build.TAGS.ifBlank { "-" }))
+                add(PhoneDetail("Incremental", Build.VERSION.INCREMENTAL.ifBlank { "-" }))
+                add(PhoneDetail("Security patch", Build.VERSION.SECURITY_PATCH.ifBlank { "-" }))
+                add(PhoneDetail("Bootloader", Build.BOOTLOADER.ifBlank { "-" }))
+                add(PhoneDetail("Radio", Build.RADIO.ifBlank { "-" }))
+                add(PhoneDetail("Fingerprint", Build.FINGERPRINT.ifBlank { "-" }))
+                add(PhoneDetail("Arsitektur", architecture))
+                add(PhoneDetail("ABI", abis))
+                add(PhoneDetail("Layar", "${displayMetrics.widthPixels} x ${displayMetrics.heightPixels} px"))
+                add(PhoneDetail("Kepadatan", "${displayMetrics.densityDpi} dpi  ·  ${displayMetrics.density}x"))
+                add(PhoneDetail("Refresh rate", if (refreshRate > 0f) String.format(Locale.US, "%.1f Hz", refreshRate) else "-"))
+                add(PhoneDetail("Bahasa", Locale.getDefault().toString()))
+                add(PhoneDetail("Zona waktu", TimeZone.getDefault().id))
+                add(PhoneDetail("Baterai", level?.let { "$it%" } ?: "-"))
+                add(PhoneDetail("Suhu baterai", batteryTemp?.let { String.format(Locale.US, "%.1f°C", it) } ?: "-"))
+                add(PhoneDetail("Kesehatan baterai", health))
+                add(PhoneDetail("Teknologi baterai", technology))
+                add(PhoneDetail("Tegangan baterai", voltage))
+                add(PhoneDetail("Kondisi termal", thermalStatus))
+                add(PhoneDetail("Thermal headroom", headroom?.let { String.format(Locale.US, "%.2f", it) } ?: "-"))
+                add(PhoneDetail("RAM total", formatBytes(appContext, memory.totalMem)))
+                add(PhoneDetail("RAM tersedia", formatBytes(appContext, memory.availMem)))
+                add(PhoneDetail("Penyimpanan total", formatBytes(appContext, blockSize * stat.blockCountLong)))
+                add(PhoneDetail("Penyimpanan bebas", formatBytes(appContext, blockSize * stat.availableBlocksLong)))
+                add(PhoneDetail("Waktu aktif", uptimeText))
+            }
+
             return DeviceSnapshot(
-                model = listOf(Build.MANUFACTURER, Build.MODEL)
+                model = modelName
                     .filter(String::isNotBlank)
                     .joinToString(" "),
                 androidVersion = Build.VERSION.RELEASE ?: "Unknown",
@@ -99,6 +165,7 @@ data class DeviceSnapshot(
                 totalStorageBytes = blockSize * stat.blockCountLong,
                 availableStorageBytes = blockSize * stat.availableBlocksLong,
                 sampledAtMillis = System.currentTimeMillis(),
+                details = details,
             )
         }
 
@@ -123,6 +190,16 @@ data class DeviceSnapshot(
                 }
                 ?.toList()
                 .orEmpty()
+
+        private fun batteryHealthName(value: Int): String = when (value) {
+            2 -> "Good"
+            3 -> "Overheat"
+            4 -> "Dead"
+            5 -> "Over voltage"
+            6 -> "Unspecified failure"
+            7 -> "Cold"
+            else -> "Unknown"
+        }
 
         private fun thermalStatusName(value: Int): String = when (value) {
             PowerManager.THERMAL_STATUS_NONE -> "Normal"

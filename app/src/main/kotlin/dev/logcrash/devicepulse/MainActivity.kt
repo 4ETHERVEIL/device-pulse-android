@@ -266,6 +266,7 @@ private fun PerangkatScreen(snapshot: DeviceSnapshot?) {
     ScreenColumn {
         Header(snapshot)
         DeviceCard(snapshot)
+        FullSpecCard(snapshot)
         MemoryCard(
             title = "RAM",
             usedBytes = snapshot?.let { (it.totalRamBytes - it.availableRamBytes).coerceAtLeast(0) } ?: 0,
@@ -643,7 +644,7 @@ private fun Header(snapshot: DeviceSnapshot?) {
             )
             Spacer(Modifier.height(5.dp))
             Text(
-                text = "Phone health",
+                text = "Informasi phone",
                 color = Ink,
                 fontSize = 32.sp,
                 lineHeight = 36.sp,
@@ -829,6 +830,27 @@ private fun DeviceCard(snapshot: DeviceSnapshot?) {
             }
             snapshot?.otherTemperatures?.take(3)?.forEach { sensor ->
                 InfoLine(sensor.label, String.format(Locale.US, "%.1f°C", sensor.celsius))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullSpecCard(snapshot: DeviceSnapshot?) {
+    BrutalCard(color = Color(0xFFE5F0FF), contentPadding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "SPESIFIKASI LENGKAP",
+                color = Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.3.sp,
+            )
+            val details = snapshot?.details.orEmpty()
+            if (details.isEmpty()) {
+                Text("Membaca informasi perangkat…", color = Ink.copy(alpha = 0.65f), fontSize = 11.sp)
+            } else {
+                details.forEach { detail -> InfoLine(detail.label, detail.value) }
             }
         }
     }
