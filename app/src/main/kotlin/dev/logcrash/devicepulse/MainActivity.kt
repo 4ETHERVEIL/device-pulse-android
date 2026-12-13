@@ -890,7 +890,7 @@ private fun CpuAppsCard(snapshot: DeviceSnapshot?) {
             val apps = snapshot?.cpuApps.orEmpty()
             if (apps.isEmpty()) {
                 Text(
-                    "Belum ada data cpuinfo. Pastikan Shizuku aktif.",
+                    "Belum ada proses tercatat dari cpuinfo.",
                     color = Ink.copy(alpha = 0.7f),
                     fontSize = 11.sp,
                 )

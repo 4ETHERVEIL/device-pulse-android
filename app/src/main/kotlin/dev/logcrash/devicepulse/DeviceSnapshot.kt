@@ -130,8 +130,8 @@ data class DeviceSnapshot(
                 .getOrDefault(emptyList())
             val packageManager = appContext.packageManager
             val backgroundApps = runningProcesses
-                .filter { it.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND }
-                .sortedByDescending { it.importance }
+                .filter { it.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE }
+                .sortedBy { it.importance }
                 .take(12)
                 .map { info ->
                     val pkg = info.pkgList.firstOrNull().orEmpty()
@@ -248,12 +248,15 @@ data class DeviceSnapshot(
 
         private fun parseCpuApps(output: String?, packageManager: PackageManager): List<CpuAppInfo> {
             if (output.isNullOrBlank()) return emptyList()
-            val pattern = Regex("""^\s*([0-9]+(?:\.[0-9]+)?)%\s+(\d+):(\S+)""")
+            // Format dumpsys cpuinfo: "  6.8% 1547/com.android.systemui: 5% user + ..."
+            val pattern = Regex("""^\s*([0-9]+(?:\.[0-9]+)?)%\s+(\d+)[:/](\S+)""")
             val totals = mutableMapOf<String, Float>()
             output.lineSequence().forEach { line ->
                 val match = pattern.find(line) ?: return@forEach
                 val percent = match.groupValues[1].toFloatOrNull() ?: return@forEach
-                val processName = match.groupValues[3].substringBefore(':')
+                val processName = match.groupValues[3]
+                    .substringBefore(':')
+                    .substringAfterLast('/')
                 if (processName.isBlank()) return@forEach
                 totals[processName] = (totals[processName] ?: 0f) + percent
             }
