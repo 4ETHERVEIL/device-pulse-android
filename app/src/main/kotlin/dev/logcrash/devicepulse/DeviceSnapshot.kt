@@ -147,9 +147,7 @@ data class DeviceSnapshot(
             }
 
             return DeviceSnapshot(
-                model = modelName
-                    .filter(String::isNotBlank)
-                    .joinToString(" "),
+                model = modelName,
                 androidVersion = Build.VERSION.RELEASE ?: "Unknown",
                 apiLevel = Build.VERSION.SDK_INT,
                 cpuCelsius = cpu,
