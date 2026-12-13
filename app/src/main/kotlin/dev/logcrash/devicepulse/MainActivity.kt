@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
                         shizukuConnected = shizukuConnected.value,
                         connectShizuku = thermalBridge::connect,
                         readPrivilegedThermalInfo = thermalBridge::readTemperatures,
+                        readPrivilegedCpuInfo = thermalBridge::readCpuInfo,
                     )
                 }
             }
@@ -144,6 +145,7 @@ private fun DevicePulseApp(
     shizukuConnected: Boolean,
     connectShizuku: () -> Unit,
     readPrivilegedThermalInfo: () -> String?,
+    readPrivilegedCpuInfo: () -> String?,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
@@ -153,7 +155,7 @@ private fun DevicePulseApp(
     LaunchedEffect(Unit) {
         while (true) {
             val value = withContext(Dispatchers.IO) {
-                DeviceSnapshot.read(context, readPrivilegedThermalInfo())
+                DeviceSnapshot.read(context, readPrivilegedThermalInfo(), readPrivilegedCpuInfo())
             }
             snapshot = value
             val previous = history.lastOrNull()
@@ -222,6 +224,7 @@ private fun LiveScreen(
         Header(snapshot)
         TemperatureCard(snapshot)
         ShizukuAccessCard(shizukuStatus, shizukuConnected, connectShizuku)
+        BackgroundAppsCard(snapshot)
         MemoryCard(
             title = "RAM",
             usedBytes = snapshot?.let { (it.totalRamBytes - it.availableRamBytes).coerceAtLeast(0) } ?: 0,
@@ -251,6 +254,7 @@ private fun SuhuScreen(snapshot: DeviceSnapshot?, history: List<TempSample>) {
     ScreenColumn {
         TrafficCard(history)
         SensorListCard(snapshot)
+        CpuAppsCard(snapshot)
         Text(
             text = "Grafik dibuat dari pembacaan tiap 2 detik dan menyimpan maksimal 3 menit di memori. Garis berhenti saat sensor tidak terbaca.",
             color = Ink.copy(alpha = 0.65f),
@@ -264,7 +268,7 @@ private fun SuhuScreen(snapshot: DeviceSnapshot?, history: List<TempSample>) {
 @Composable
 private fun PerangkatScreen(snapshot: DeviceSnapshot?) {
     ScreenColumn {
-        Header(snapshot)
+        Header(snapshot, "Informasi phone")
         DeviceCard(snapshot)
         FullSpecCard(snapshot)
         MemoryCard(
@@ -628,7 +632,7 @@ private fun ShizukuConnectionBadge(connected: Boolean) {
 }
 
 @Composable
-private fun Header(snapshot: DeviceSnapshot?) {
+private fun Header(snapshot: DeviceSnapshot?, title: String = "Phone health") {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -644,7 +648,7 @@ private fun Header(snapshot: DeviceSnapshot?) {
             )
             Spacer(Modifier.height(5.dp))
             Text(
-                text = "Informasi phone",
+                text = title,
                 color = Ink,
                 fontSize = 32.sp,
                 lineHeight = 36.sp,
@@ -830,6 +834,70 @@ private fun DeviceCard(snapshot: DeviceSnapshot?) {
             }
             snapshot?.otherTemperatures?.take(3)?.forEach { sensor ->
                 InfoLine(sensor.label, String.format(Locale.US, "%.1f°C", sensor.celsius))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundAppsCard(snapshot: DeviceSnapshot?) {
+    BrutalCard(color = Color(0xFFE8E3DA), contentPadding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "APLIKASI DI LATAR BELAKANG",
+                color = Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.3.sp,
+            )
+            val apps = snapshot?.backgroundApps.orEmpty()
+            if (apps.isEmpty()) {
+                Text(
+                    "Tidak ada proses latar belakang yang terbaca.",
+                    color = Ink.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                )
+            } else {
+                apps.forEach { app ->
+                    InfoLine(
+                        label = "${app.label}  ·  ${app.state}",
+                        value = app.memoryMb?.let { String.format(Locale.US, "%.1f MB", it) }
+                            ?: "PID ${app.pid}",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CpuAppsCard(snapshot: DeviceSnapshot?) {
+    BrutalCard(color = Color(0xFFFFE8E1), contentPadding = 16.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "APLIKASI PENGGUNA CPU",
+                color = Ink,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.3.sp,
+            )
+            Text(
+                "Dari dumpsys cpuinfo lewat Shizuku. Android tidak mengekspos pemakaian GPU per aplikasi.",
+                color = Ink.copy(alpha = 0.62f),
+                fontSize = 10.sp,
+                lineHeight = 14.sp,
+            )
+            val apps = snapshot?.cpuApps.orEmpty()
+            if (apps.isEmpty()) {
+                Text(
+                    "Belum ada data cpuinfo. Pastikan Shizuku aktif.",
+                    color = Ink.copy(alpha = 0.7f),
+                    fontSize = 11.sp,
+                )
+            } else {
+                apps.forEach { app ->
+                    InfoLine(app.label, String.format(Locale.US, "%.1f%%", app.percent))
+                }
             }
         }
     }

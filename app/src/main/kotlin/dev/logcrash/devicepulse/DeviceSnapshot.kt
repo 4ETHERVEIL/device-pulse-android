@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
@@ -24,6 +25,16 @@ data class TemperatureReading(
 
 data class PhoneDetail(val label: String, val value: String)
 
+data class RunningAppInfo(
+    val label: String,
+    val packageName: String,
+    val pid: Int,
+    val memoryMb: Float?,
+    val state: String,
+)
+
+data class CpuAppInfo(val label: String, val percent: Float)
+
 data class DeviceSnapshot(
     val model: String,
     val androidVersion: String,
@@ -42,13 +53,19 @@ data class DeviceSnapshot(
     val availableStorageBytes: Long,
     val sampledAtMillis: Long,
     val details: List<PhoneDetail>,
+    val backgroundApps: List<RunningAppInfo>,
+    val cpuApps: List<CpuAppInfo>,
 ) {
     companion object {
-        fun read(context: Context, privilegedThermalInfo: String? = null): DeviceSnapshot {
+        fun read(
+            context: Context,
+            privilegedThermalInfo: String? = null,
+            privilegedCpuInfo: String? = null,
+        ): DeviceSnapshot {
             val appContext = context.applicationContext
+            val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val memory = ActivityManager.MemoryInfo().also { info ->
-                (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
-                    .getMemoryInfo(info)
+                activityManager.getMemoryInfo(info)
             }
             val stat = StatFs(Environment.getDataDirectory().absolutePath)
             val blockSize = stat.blockSizeLong
@@ -108,6 +125,36 @@ data class DeviceSnapshot(
                 .filter(String::isNotBlank)
                 .joinToString(" ")
 
+            @Suppress("DEPRECATION")
+            val runningProcesses = runCatching { activityManager.runningAppProcesses }
+                .getOrDefault(emptyList())
+            val packageManager = appContext.packageManager
+            val backgroundApps = runningProcesses
+                .filter { it.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND }
+                .sortedByDescending { it.importance }
+                .take(12)
+                .map { info ->
+                    val pkg = info.pkgList.firstOrNull().orEmpty()
+                    val label = runCatching {
+                        if (pkg.isNotBlank()) {
+                            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                        } else info.processName
+                    }.getOrDefault(info.processName)
+                    val memoryMb = runCatching {
+                        activityManager.getProcessMemoryInfo(intArrayOf(info.pid))
+                            .firstOrNull()?.totalPss?.div(1024f)
+                    }.getOrNull()
+                    RunningAppInfo(
+                        label = label,
+                        packageName = pkg.ifBlank { info.processName },
+                        pid = info.pid,
+                        memoryMb = memoryMb,
+                        state = importanceName(info.importance),
+                    )
+                }
+
+            val cpuApps = parseCpuApps(privilegedCpuInfo, packageManager)
+
             val details = buildList {
                 add(PhoneDetail("Pabrikan", Build.MANUFACTURER.ifBlank { "-" }))
                 add(PhoneDetail("Brand", Build.BRAND.ifBlank { "-" }))
@@ -164,6 +211,8 @@ data class DeviceSnapshot(
                 availableStorageBytes = blockSize * stat.availableBlocksLong,
                 sampledAtMillis = System.currentTimeMillis(),
                 details = details,
+                backgroundApps = backgroundApps,
+                cpuApps = cpuApps,
             )
         }
 
@@ -188,6 +237,36 @@ data class DeviceSnapshot(
                 }
                 ?.toList()
                 .orEmpty()
+
+        private fun importanceName(value: Int): String = when {
+            value >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND -> "Background"
+            value == ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE -> "Service"
+            value == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE -> "Visible"
+            value == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "Foreground"
+            else -> "Cached"
+        }
+
+        private fun parseCpuApps(output: String?, packageManager: PackageManager): List<CpuAppInfo> {
+            if (output.isNullOrBlank()) return emptyList()
+            val pattern = Regex("""^\s*([0-9]+(?:\.[0-9]+)?)%\s+(\d+):(\S+)""")
+            val totals = mutableMapOf<String, Float>()
+            output.lineSequence().forEach { line ->
+                val match = pattern.find(line) ?: return@forEach
+                val percent = match.groupValues[1].toFloatOrNull() ?: return@forEach
+                val processName = match.groupValues[3].substringBefore(':')
+                if (processName.isBlank()) return@forEach
+                totals[processName] = (totals[processName] ?: 0f) + percent
+            }
+            return totals.entries
+                .sortedByDescending { it.value }
+                .take(6)
+                .map { (processName, percent) ->
+                    val label = runCatching {
+                        packageManager.getApplicationLabel(packageManager.getApplicationInfo(processName, 0)).toString()
+                    }.getOrDefault(processName)
+                    CpuAppInfo(label, percent)
+                }
+        }
 
         private fun batteryHealthName(value: Int): String = when (value) {
             2 -> "Good"

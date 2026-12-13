@@ -73,6 +73,13 @@ class ShizukuThermalBridge(
      * yang pada beberapa perangkat bind-nya menggantung tanpa onServiceConnected.
      */
     fun readTemperatures(): String? {
+        val dump = runShell("/system/bin/dumpsys hardware_properties") ?: return null
+        return runCatching { ThermalUserService().readFromDump(dump) }.getOrNull()
+    }
+
+    fun readCpuInfo(): String? = runShell("/system/bin/dumpsys cpuinfo")
+
+    private fun runShell(command: String): String? {
         if (!Shizuku.pingBinder()) return null
         return runCatching {
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) return null
@@ -85,12 +92,11 @@ class ShizukuThermalBridge(
             ).apply { isAccessible = true }
             val process = method.invoke(
                 null,
-                arrayOf("/system/bin/sh", "-c", "/system/bin/dumpsys hardware_properties"),
+                arrayOf("/system/bin/sh", "-c", command),
                 null,
                 null,
             ) as Process
-            val dump = process.inputStream.bufferedReader().use { it.readText() }
-            ThermalUserService().readFromDump(dump)
+            process.inputStream.bufferedReader().use { it.readText() }
         }.getOrNull()
     }
 
