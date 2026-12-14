@@ -85,6 +85,7 @@ private val Coral = Color(0xFFFF8D78)
 private enum class Tab(val label: String) {
     LIVE("LIVE"),
     SUHU("SUHU"),
+    THERMAL("THERMAL"),
     PERANGKAT("PERANGKAT"),
 }
 
@@ -127,6 +128,7 @@ class MainActivity : ComponentActivity() {
                         connectShizuku = thermalBridge::connect,
                         readPrivilegedThermalInfo = thermalBridge::readTemperatures,
                         readPrivilegedCpuInfo = thermalBridge::readCpuInfo,
+                        setThermalControl = thermalBridge::setThermalControl,
                     )
                 }
             }
@@ -146,11 +148,15 @@ private fun DevicePulseApp(
     connectShizuku: () -> Unit,
     readPrivilegedThermalInfo: () -> String?,
     readPrivilegedCpuInfo: () -> String?,
+    setThermalControl: (Boolean) -> ThermalActionResult,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
     var selectedTab by remember { mutableStateOf(Tab.LIVE) }
     val history = remember { mutableStateListOf<TempSample>() }
+    var thermalDisabled by remember { mutableStateOf(false) }
+    var thermalMessage by remember { mutableStateOf("") }
+    val selectedApps = remember { mutableStateListOf<String>() }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -186,6 +192,20 @@ private fun DevicePulseApp(
             when (tab) {
                 Tab.LIVE -> LiveScreen(snapshot, shizukuStatus, shizukuConnected, connectShizuku)
                 Tab.SUHU -> SuhuScreen(snapshot, history)
+                Tab.THERMAL -> ThermalScreen(
+                    snapshot = snapshot,
+                    disabled = thermalDisabled,
+                    message = thermalMessage,
+                    selectedApps = selectedApps,
+                    onToggle = { disable ->
+                        val result = setThermalControl(disable)
+                        if (result.success) thermalDisabled = disable
+                        thermalMessage = result.message
+                    },
+                    onToggleApp = { pkg ->
+                        if (selectedApps.contains(pkg)) selectedApps.remove(pkg) else selectedApps.add(pkg)
+                    },
+                )
                 Tab.PERANGKAT -> PerangkatScreen(snapshot)
             }
         }
@@ -262,6 +282,99 @@ private fun SuhuScreen(snapshot: DeviceSnapshot?, history: List<TempSample>) {
             lineHeight = 17.sp,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
+    }
+}
+
+@Composable
+private fun ThermalScreen(
+    snapshot: DeviceSnapshot?,
+    disabled: Boolean,
+    message: String,
+    selectedApps: List<String>,
+    onToggle: (Boolean) -> Unit,
+    onToggleApp: (String) -> Unit,
+) {
+    ScreenColumn {
+        Header(snapshot, "Disable Thermal")
+        BrutalCard(color = Color.White, contentPadding = 16.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "KONTROL TERMAL",
+                    color = Ink,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.3.sp,
+                )
+                Text(
+                    text = if (disabled) "STATUS: DINONAKTIFKAN" else "STATUS: AKTIF",
+                    color = if (disabled) Color(0xFF2F9E6B) else Ink.copy(alpha = 0.7f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Black,
+                )
+                Button(onClick = { onToggle(!disabled) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (disabled) "Aktifkan kembali thermal" else "Nonaktifkan thermal")
+                }
+                if (message.isNotBlank()) {
+                    Text(message, color = Ink.copy(alpha = 0.78f), fontSize = 11.sp, lineHeight = 15.sp)
+                }
+                Text(
+                    "Perubahan ditulis ke thermal_zone seluruh perangkat, bukan per aplikasi. Daftar aplikasi hanya dipakai sebagai catatan. Mode ADB (UID 2000) umumnya ditolak sistem; perlu Shizuku root/Sui agar berhasil.",
+                    color = Ink.copy(alpha = 0.6f),
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                )
+            }
+        }
+        BrutalCard(color = Color(0xFFFFE8E1), contentPadding = 16.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "PILIH APLIKASI (${selectedApps.size})",
+                    color = Ink,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.3.sp,
+                )
+                val apps = snapshot?.installedApps.orEmpty()
+                if (apps.isEmpty()) {
+                    Text("Membaca daftar aplikasi…", color = Ink.copy(alpha = 0.65f), fontSize = 11.sp)
+                } else {
+                    apps.forEach { app ->
+                        val checked = selectedApps.contains(app.packageName)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onToggleApp(app.packageName) }
+                                .background(if (checked) Mint else Color.White)
+                                .border(1.dp, Ink.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (checked) Ink else Color.White)
+                                    .border(1.dp, Ink, RoundedCornerShape(4.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (checked) {
+                                    Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                app.label,
+                                color = Ink,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

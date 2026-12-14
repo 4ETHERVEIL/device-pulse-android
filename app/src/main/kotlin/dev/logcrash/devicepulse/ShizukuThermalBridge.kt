@@ -4,6 +4,8 @@ import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import rikka.shizuku.Shizuku
 
+data class ThermalActionResult(val success: Boolean, val message: String)
+
 class ShizukuThermalBridge(
     private val activity: ComponentActivity,
     private val onState: (status: String, connected: Boolean) -> Unit,
@@ -98,6 +100,34 @@ class ShizukuThermalBridge(
             ) as Process
             process.inputStream.bufferedReader().use { it.readText() }
         }.getOrNull()
+    }
+
+    /** Best-effort: tulis mode thermal_zone. Butuh root; mode ADB biasanya ditolak. */
+    fun setThermalControl(disable: Boolean): ThermalActionResult {
+        val value = if (disable) "disabled" else "enabled"
+        val command = """
+            if command -v su >/dev/null 2>&1; then
+              su -c 'for z in /sys/class/thermal/thermal_zone*/mode; do echo $value > \$z 2>/dev/null; done' >/dev/null 2>&1 && echo ROOT_OK || echo ROOT_FAIL
+            elif [ -w /sys/class/thermal/thermal_zone0/mode ]; then
+              for z in /sys/class/thermal/thermal_zone*/mode; do echo $value > \$z 2>/dev/null; done
+              echo SHELL_OK
+            else
+              echo NO_PERMISSION
+            fi
+        """.trimIndent()
+        val output = runShell(command)
+            ?: return ThermalActionResult(false, "Gagal menjalankan perintah. Pastikan Shizuku aktif.")
+        val ok = output.contains("ROOT_OK") || output.contains("SHELL_OK")
+        val message = when {
+            ok && output.contains("ROOT_OK") ->
+                if (disable) "Thermal berhasil dinonaktifkan (akses root)." else "Thermal berhasil diaktifkan kembali (akses root)."
+            ok ->
+                if (disable) "Thermal berhasil dinonaktifkan (akses shell)." else "Thermal berhasil diaktifkan kembali (akses shell)."
+            output.contains("NO_PERMISSION") || output.contains("ROOT_FAIL") ->
+                "Gagal: mode ADB tidak punya izin menulis sysfs thermal. Perlu Shizuku root/Sui."
+            else -> "Hasil: ${output.take(120).ifBlank { "tanpa output" }}"
+        }
+        return ThermalActionResult(ok, message)
     }
 
     fun close() {
