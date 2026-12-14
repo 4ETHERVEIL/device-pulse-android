@@ -33,9 +33,7 @@ data class RunningAppInfo(
     val state: String,
 )
 
-data class CpuAppInfo(val label: String, val percent: Float)
-
-data class InstalledApp(val label: String, val packageName: String)
+data class CpuAppInfo(val label: String, val packageName: String, val percent: Float)
 
 data class DeviceSnapshot(
     val model: String,
@@ -57,7 +55,6 @@ data class DeviceSnapshot(
     val details: List<PhoneDetail>,
     val backgroundApps: List<RunningAppInfo>,
     val cpuApps: List<CpuAppInfo>,
-    val installedApps: List<InstalledApp>,
 ) {
     companion object {
         fun read(
@@ -157,20 +154,6 @@ data class DeviceSnapshot(
                 }
 
             val cpuApps = parseCpuApps(privilegedCpuInfo, packageManager)
-            val installedApps = runCatching {
-                packageManager.getInstalledApplications(0)
-                    .filter { app ->
-                        runCatching { packageManager.getLaunchIntentForPackage(app.packageName) != null }
-                            .getOrDefault(false)
-                    }
-                    .map { app ->
-                        InstalledApp(
-                            label = packageManager.getApplicationLabel(app).toString(),
-                            packageName = app.packageName,
-                        )
-                    }
-                    .sortedBy { it.label.lowercase(Locale.ROOT) }
-            }.getOrDefault(emptyList())
 
             val details = buildList {
                 add(PhoneDetail("Pabrikan", Build.MANUFACTURER.ifBlank { "-" }))
@@ -230,7 +213,6 @@ data class DeviceSnapshot(
                 details = details,
                 backgroundApps = backgroundApps,
                 cpuApps = cpuApps,
-                installedApps = installedApps,
             )
         }
 
@@ -285,7 +267,7 @@ data class DeviceSnapshot(
                     val label = runCatching {
                         packageManager.getApplicationLabel(packageManager.getApplicationInfo(processName, 0)).toString()
                     }.getOrDefault(processName)
-                    CpuAppInfo(label, percent)
+                    CpuAppInfo(label, processName, percent)
                 }
         }
 
