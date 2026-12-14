@@ -6,6 +6,8 @@ import rikka.shizuku.Shizuku
 
 data class ThermalActionResult(val success: Boolean, val message: String)
 
+data class OemPerfResult(val accepted: List<String>, val message: String)
+
 class ShizukuThermalBridge(
     private val activity: ComponentActivity,
     private val onState: (status: String, connected: Boolean) -> Unit,
@@ -128,6 +130,42 @@ class ShizukuThermalBridge(
             else -> "Hasil: ${output.take(120).ifBlank { "tanpa output" }}"
         }
         return ThermalActionResult(ok, message)
+    }
+
+    /**
+     * Coba kunci performa umum milik vendor lewat `settings put global`.
+     * Tidak butuh root; hasil dibaca balik supaya jelas kunci mana yang diterima.
+     */
+    fun setOemPerformance(enable: Boolean): OemPerfResult {
+        val value = if (enable) "1" else "0"
+        val keys = listOf(
+            "performance_mode",
+            "perf_mode",
+            "game_mode",
+            "gaming_mode",
+            "device_performance_mode",
+            "sys_perf_mode",
+            "boost_mode",
+            "high_performance_mode",
+        )
+        val command = buildString {
+            keys.forEach { key ->
+                append("settings put global $key $value >/dev/null 2>&1; ")
+                append("echo '$key|\$(settings get global $key 2>/dev/null)'; ")
+            }
+        }
+        val output = runShell(command)
+            ?: return OemPerfResult(emptyList(), "Gagal menjalankan perintah. Pastikan Shizuku aktif.")
+        val accepted = output.lineSequence().mapNotNull { line ->
+            val parts = line.split("|", limit = 2)
+            if (parts.size == 2 && parts[1].trim() == value) parts[0] else null
+        }.toList()
+        val message = if (accepted.isEmpty()) {
+            "Tidak ada kunci performa OEM yang merespons di perangkat ini."
+        } else {
+            "Kunci diterima: ${accepted.joinToString(", ")}"
+        }
+        return OemPerfResult(accepted, message)
     }
 
     fun close() {

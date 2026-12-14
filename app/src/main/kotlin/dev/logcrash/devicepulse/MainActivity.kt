@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
                         readPrivilegedThermalInfo = thermalBridge::readTemperatures,
                         readPrivilegedCpuInfo = thermalBridge::readCpuInfo,
                         setThermalControl = thermalBridge::setThermalControl,
+                        setOemPerformance = thermalBridge::setOemPerformance,
                     )
                 }
             }
@@ -149,6 +150,7 @@ private fun DevicePulseApp(
     readPrivilegedThermalInfo: () -> String?,
     readPrivilegedCpuInfo: () -> String?,
     setThermalControl: (Boolean) -> ThermalActionResult,
+    setOemPerformance: (Boolean) -> OemPerfResult,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var snapshot by remember { mutableStateOf<DeviceSnapshot?>(null) }
@@ -156,6 +158,8 @@ private fun DevicePulseApp(
     val history = remember { mutableStateListOf<TempSample>() }
     var thermalDisabled by remember { mutableStateOf(false) }
     var thermalMessage by remember { mutableStateOf("") }
+    var oemPerfEnabled by remember { mutableStateOf(false) }
+    var oemPerfMessage by remember { mutableStateOf("") }
     val selectedApps = remember { mutableStateListOf<String>() }
 
     LaunchedEffect(Unit) {
@@ -204,6 +208,13 @@ private fun DevicePulseApp(
                     },
                     onToggleApp = { pkg ->
                         if (selectedApps.contains(pkg)) selectedApps.remove(pkg) else selectedApps.add(pkg)
+                    },
+                    oemPerfEnabled = oemPerfEnabled,
+                    oemPerfMessage = oemPerfMessage,
+                    onOemPerf = { enable ->
+                        val result = setOemPerformance(enable)
+                        if (result.accepted.isNotEmpty()) oemPerfEnabled = enable
+                        oemPerfMessage = result.message
                     },
                 )
                 Tab.PERANGKAT -> PerangkatScreen(snapshot)
@@ -293,6 +304,9 @@ private fun ThermalScreen(
     selectedApps: List<String>,
     onToggle: (Boolean) -> Unit,
     onToggleApp: (String) -> Unit,
+    oemPerfEnabled: Boolean,
+    oemPerfMessage: String,
+    onOemPerf: (Boolean) -> Unit,
 ) {
     ScreenColumn {
         Header(snapshot, "Disable Thermal")
@@ -319,6 +333,21 @@ private fun ThermalScreen(
                 }
                 Text(
                     "Perubahan ditulis ke thermal_zone seluruh perangkat, bukan per aplikasi. Daftar aplikasi hanya dipakai sebagai catatan. Mode ADB (UID 2000) umumnya ditolak sistem; perlu Shizuku root/Sui agar berhasil.",
+                    color = Ink.copy(alpha = 0.6f),
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                )
+                Button(
+                    onClick = { onOemPerf(!oemPerfEnabled) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (oemPerfEnabled) "Matikan mode performa OEM" else "Coba mode performa OEM")
+                }
+                if (oemPerfMessage.isNotBlank()) {
+                    Text(oemPerfMessage, color = Ink.copy(alpha = 0.75f), fontSize = 10.sp, lineHeight = 14.sp)
+                }
+                Text(
+                    "Mode performa OEM mencoba beberapa kunci settings global tanpa root. Efeknya sangat tergantung firmware; tidak menjamin throttling hilang.",
                     color = Ink.copy(alpha = 0.6f),
                     fontSize = 10.sp,
                     lineHeight = 14.sp,
