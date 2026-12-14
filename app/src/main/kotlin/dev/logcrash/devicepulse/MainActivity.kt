@@ -679,6 +679,14 @@ private fun TabIcon(tab: Tab) {
         ) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Ink))
         }
+        Tab.THERMAL -> Column(
+            modifier = Modifier.size(width = 12.dp, height = 12.dp),
+            verticalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Box(Modifier.fillMaxWidth().height(2.dp).background(Ink))
+            Box(Modifier.fillMaxWidth().height(2.dp).background(Ink))
+            Box(Modifier.fillMaxWidth().height(2.dp).background(Ink))
+        }
     }
 }
 

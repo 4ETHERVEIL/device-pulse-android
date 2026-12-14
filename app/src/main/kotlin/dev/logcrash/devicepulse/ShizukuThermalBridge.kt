@@ -107,9 +107,9 @@ class ShizukuThermalBridge(
         val value = if (disable) "disabled" else "enabled"
         val command = """
             if command -v su >/dev/null 2>&1; then
-              su -c 'for z in /sys/class/thermal/thermal_zone*/mode; do echo $value > \$z 2>/dev/null; done' >/dev/null 2>&1 && echo ROOT_OK || echo ROOT_FAIL
+              su -c 'for z in /sys/class/thermal/thermal_zone*/mode; do echo $value > ${'$'}z 2>/dev/null; done' >/dev/null 2>&1 && echo ROOT_OK || echo ROOT_FAIL
             elif [ -w /sys/class/thermal/thermal_zone0/mode ]; then
-              for z in /sys/class/thermal/thermal_zone*/mode; do echo $value > \$z 2>/dev/null; done
+              for z in /sys/class/thermal/thermal_zone*/mode; do echo $value > ${'$'}z 2>/dev/null; done
               echo SHELL_OK
             else
               echo NO_PERMISSION
